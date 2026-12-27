@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knit search</title>
+<style>
+:root { color-scheme: light dark;
+  --bg: light-dark(#f4f6f5, #141918); --panel: light-dark(#fff, #1d2422);
+  --ink: light-dark(#17211e, #e8eeec); --soft: light-dark(#5a6863, #9dada7);
+  --line: light-dark(#d5ddda, #34403c); --accent: light-dark(#17624c, #6fc7a8);
+  --warn: light-dark(#8a4b00, #f0b566); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 56px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 4px; }
+p { margin: 0; } .soft { color: var(--soft); }
+.columns { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px; margin-top: 24px; align-items: start; }
+@media (max-width: 760px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+#drop { display: grid; place-content: center; justify-items: center; gap: 12px; min-height: 380px; padding: 24px; text-align: center; border: 2px dashed var(--line); border-radius: 12px; background: var(--panel); }
+.over #drop { border-color: var(--accent); }
+button, .button { font: inherit; font-weight: 600; min-height: 44px; padding: 9px 18px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; display: inline-block; }
+.button.main { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+input:focus-visible + .button, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#stage { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; touch-action: none; cursor: crosshair; user-select: none; overflow: hidden; border-radius: 8px; }
+#stage img { display: block; max-width: 100%; max-height: 68vh; }
+#box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / .5); pointer-events: none; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#hint { margin-top: 12px; }
+#status { min-height: 24px; margin-bottom: 8px; } #status.bad { color: var(--warn); }
+#results { transition: opacity .15s; } #results.busy { opacity: .45; }
+details { border-top: 1px solid var(--line); } details:last-child { border-bottom: 1px solid var(--line); }
+summary { display: grid; grid-template-columns: 9.5em 1fr auto; gap: 4px 12px; align-items: baseline; padding: 11px 4px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary b { font-size: 18px; } .unsure b { font-weight: 500; }
+.tag { color: var(--warn); font-size: 14px; margin-left: 8px; white-space: nowrap; }
+.pct { font-variant-numeric: tabular-nums; }
+.bars { padding: 0 4px 14px; display: grid; gap: 6px; }
+.bar { display: grid; grid-template-columns: 9.5em 1fr 3em; gap: 12px; align-items: center; font-size: 14px; }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+.bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.bars p { font-size: 14px; }
+#note { margin-top: 16px; font-size: 14px; }
+@media (max-width: 460px) { summary { grid-template-columns: 1fr auto; } summary > :first-child { grid-column: 1 / -1; } .bar { grid-template-columns: 7em 1fr 3em; } }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>What kind of sweater is this?</h1>
+  <p class="soft">Add a photo to see its neckline, sleeves, stitch and more. Photos stay on this computer.</p>
+  <div class="columns">
+    <section aria-label="Photo">
+      <div id="drop">
+        <p>Drop a photo here, or paste one</p>
+        <div><input type="file" id="file" accept="image/*"><label class="button main" for="file">Choose a photo</label></div>
+      </div>
+      <div id="editor" hidden>
+        <div id="stage"><img id="photo" alt="Your photo" draggable="false"><div id="box" hidden></div></div>
+        <p id="hint" class="soft">Drag a box around the sweater to leave out everything else.</p>
+        <div class="actions"><button id="whole" hidden>Use whole photo</button><button id="another">Choose another photo</button></div>
+      </div>
+    </section>
+    <section aria-label="Results">
+      <p id="status" class="soft" role="status">Results will appear here.</p>
+      <div id="results"></div>
+      <p id="note" class="soft" hidden>Percentages show how sure the model is, not how often it's right. Select a row to see the other options.</p>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = {type: "Type", neckline: "Neckline", fit: "Fit", length: "Length", pattern: "Pattern",
+  sleeve: "Sleeve construction", sleeve_shape: "Sleeve shape", sleeve_length: "Sleeve length",
+  stitch: "Stitch", thickness: "Thickness"};
+const photo = $("photo"), box = $("box"), stage = $("stage");
+let area = null, start = null, latest = 0, url = null;
+
+function say(text, bad) { $("status").textContent = text; $("status").className = bad ? "bad" : "soft"; }
+
+function open(file) {
+  if (!file) return;
+  const next = URL.createObjectURL(file), test = new Image();
+  test.onload = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = next; photo.src = url;
+    $("drop").hidden = true; $("editor").hidden = false;
+    $("results").replaceChildren(); $("note").hidden = true;
+    setArea(null);
+    photo.decode().then(read);
+  };
+  test.onerror = () => { URL.revokeObjectURL(next); say("This browser can't open that file. Try a JPG or PNG.", true); };
+  test.src = next;
+}
+
+function setArea(a) {
+  area = a; box.hidden = !a; $("whole").hidden = !a;
+  if (a) for (const [k, v] of Object.entries({left: a.x, top: a.y, width: a.w, height: a.h})) box.style[k] = v * 100 + "%";
+}
+
+async function read() {
+  const mine = ++latest, a = area || {x: 0, y: 0, w: 1, h: 1};
+  const W = photo.naturalWidth, H = photo.naturalHeight, w = a.w * W, h = a.h * H;
+  const k = Math.min(1, 1200 / Math.max(w, h)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(photo, a.x * W, a.y * H, w, h, 0, 0, c.width, c.height);
+  say("Reading the photo…"); $("results").classList.add("busy");
+  try {
+    const blob = await new Promise(done => c.toBlob(done, "image/jpeg", .93));
+    const reply = await fetch("/describe", {method: "POST", body: blob});
+    const data = await reply.json();
+    if (mine !== latest) return;
+    if (!reply.ok) throw new Error(data.error);
+    show(data); say(a === area ? "Results for the area you selected" : "Results for the whole photo");
+  } catch (e) {
+    if (mine !== latest) return;
+    $("results").replaceChildren(); $("note").hidden = true;
+    say(e instanceof TypeError ? "Can't reach the app. Check that knitsearch web is still running." : e.message || "Something went wrong. Try again.", true);
+  }
+  $("results").classList.remove("busy");
+}
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+const pct = p => Math.round(p * 100) + "%", nice = s => s.replace("-", " ").replace(/^./, c => c.toUpperCase());
+
+function show(groups) {
+  const opened = new Set([...document.querySelectorAll("details[open]")].map(d => d.dataset.group));
+  $("results").replaceChildren(...groups.map(g => {
+    const d = el("details"), s = el("summary"), best = el("span"), bars = el("div", "", "bars");
+    d.dataset.group = g.group; d.open = opened.has(g.group); d.className = g.unsure || !g.trained ? "unsure" : "";
+    best.append(el("b", nice(g.options[0].label)));
+    if (g.unsure) best.append(el("span", "Not sure", "tag"));
+    else if (!g.trained) best.append(el("span", "Rough guess", "tag"));
+    s.append(el("span", NAMES[g.group] || g.group, "soft"), best, el("span", pct(g.options[0].p), "pct soft"));
+    for (const o of g.options) {
+      const row = el("div", "", "bar"), track = el("span"), fill = el("i");
+      fill.style.width = o.p * 100 + "%"; track.append(fill);
+      row.append(el("span", nice(o.label)), track, el("span", pct(o.p))); bars.append(row);
+    }
+    if (!g.trained) bars.append(el("p", "The model hasn't been trained on labelled photos for this one.", "soft"));
+    d.append(s, bars); return d;
+  }));
+  $("note").hidden = false;
+}
+
+const at = e => { const r = stage.getBoundingClientRect(), f = (v, a, n) => Math.min(1, Math.max(0, (v - a) / n));
+  return {x: f(e.clientX, r.left, r.width), y: f(e.clientY, r.top, r.height)}; };
+stage.onpointerdown = e => { if (e.button) return; e.preventDefault(); start = {...at(e), before: area}; stage.setPointerCapture(e.pointerId); };
+stage.onpointermove = e => { if (!start) return; const p = at(e);
+  setArea({x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y)}); };
+stage.onpointerup = () => { if (!start) return; const before = start.before; start = null;
+  if (area === before) return;
+  if (area.w < .05 || area.h < .05) setArea(before); else read(); };
+stage.onpointercancel = () => { if (start) { setArea(start.before); start = null; } };
+$("whole").onclick = () => { setArea(null); read(); };
+$("another").onclick = () => $("file").click();
+$("file").onchange = e => { open(e.target.files[0]); e.target.value = ""; };
+document.addEventListener("paste", e => open([...e.clipboardData.files].find(f => f.type.startsWith("image/"))));
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("over"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("over"); });
+document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("over"); open(e.dataTransfer.files[0]); });
+</script>
+</body>
+</html>
