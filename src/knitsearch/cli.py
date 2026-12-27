@@ -62,12 +62,12 @@ def main(argv=None):
     p.add_argument("--hm", help="also train on this folder from knitsearch hm")
 
     p = sub.add_parser("describe", help="guess a sweater's attributes from a photo")
-    p.add_argument("--model", default="data/fashionpedia/model.joblib",
+    p.add_argument("--model", default=train.MODEL,
                    help="from knitsearch train; zero-shot is used where it has no answer")
     p.add_argument("photo", help="works best cropped to just the sweater")
 
     p = sub.add_parser("web", help="open a page where you can try photos")
-    p.add_argument("--model", default="data/fashionpedia/model.joblib")
+    p.add_argument("--model", default=train.MODEL)
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--no-browser", action="store_true", help="don't open the page")
 

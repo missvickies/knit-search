@@ -5,7 +5,6 @@ Settings are chosen on dev. Test is scored once per run, for reporting only.
 
 from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
@@ -18,6 +17,7 @@ from .embed import clip, load_full, normalize
 from .zeroshot import MERGE, PROMPTS, describe
 
 GROUPS = ["type", "neckline", "fit", "length", "pattern", "sleeve", "sleeve_length"]
+MODEL = Path(__file__).with_name("model.npz")  # the one that comes with the code
 RARE = 60  # labels with fewer examples are treated as unknown
 STRENGTHS = [0.0001, 0.001, 0.01, 0.1]
 
@@ -67,7 +67,7 @@ def source(folder, table, photo):
     return {"table": table, "x": x, "part": split(table[photo])}
 
 
-def train(folder, hm=None):
+def train(folder, hm=None, out=MODEL):
     """Fit, compare with zero-shot, save, and return test results for each dataset.
 
     With H&M data, each group picks how much weight it gets (0 is none) by the average
@@ -128,14 +128,34 @@ def train(folder, hm=None):
                     f"{k} {np.sum(before[y[t] == k] == k)}/{np.sum(y[t] == k)}"
                     for k in sorted(set(y[t])))
             rows.append(row)
-    joblib.dump(models, Path(folder) / "model.joblib")
+    save(models, out)
     return pd.DataFrame(rows)
+
+
+def save(models, path):
+    """Write the classifiers as plain numbers: unlike a pickle, safe to open and share."""
+    out = {}
+    for group, m in models.items():
+        scale, fit = [step for _, step in m["model"].steps]
+        out |= {f"{group}/view": m["view"], f"{group}/labels": fit.classes_.astype(str),
+                f"{group}/mean": scale.mean_, f"{group}/scale": scale.scale_,
+                f"{group}/weights": fit.coef_, f"{group}/bias": fit.intercept_}
+    np.savez_compressed(path, **out)
 
 
 def predict(model_file, x):
     """Per trained group, {label: probability} for the first photo in x."""
-    return {group: dict(zip(m["model"].classes_, m["model"].predict_proba(x[m["view"]])[0]))
-            for group, m in joblib.load(model_file).items()}
+    out = {}
+    with np.load(model_file, allow_pickle=False) as m:
+        for group in dict.fromkeys(k.split("/")[0] for k in m.files):
+            view, labels, mean, scale, weights, bias = [
+                m[f"{group}/{k}"] for k in ("view", "labels", "mean", "scale", "weights", "bias")]
+            score = weights @ ((x[str(view)][0] - mean) / scale) + bias
+            if len(labels) == 2:  # stored as one score, for the second label
+                score = np.array([0, score[0]])
+            e = np.exp(score - score.max())
+            out[group] = dict(zip(labels.tolist(), (e / e.sum()).tolist()))
+    return out
 
 
 def guess(photo, model_file):

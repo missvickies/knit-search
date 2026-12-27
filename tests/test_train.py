@@ -23,3 +23,17 @@ def test_crop_adds_margin_and_stays_inside():
     image = Image.new("RGB", (200, 200))
     assert photos.crop(image, 50, 50, 100, 100).size == (120, 120)
     assert photos.crop(image, 0, 0, 200, 200).size == (200, 200)
+
+
+def test_saved_model_answers_like_the_original(tmp_path):
+    r = np.random.default_rng(0)
+    x = r.normal(size=(90, 5))
+    models = {}
+    for group, n in (("two", 2), ("three", 3)):
+        y = np.array(["a", "b", "c"])[np.arange(90) % n]
+        models[group] = {"view": "whole", "model": train.make_pipeline(
+            train.StandardScaler(), train.LogisticRegression()).fit(x, y)}
+    train.save(models, tmp_path / "m.npz")
+    got = train.predict(tmp_path / "m.npz", {"whole": x[:1]})
+    for group, m in models.items():
+        assert np.allclose(list(got[group].values()), m["model"].predict_proba(x[:1])[0])

@@ -31,10 +31,19 @@ Try photos in your browser (needs the CLIP install):
 knitsearch web
 ```
 
-Guess a sweater's attributes from the command line (needs the CLIP install). Without the first two
-commands, every guess is zero-shot:
+Guess a sweater's attributes from the command line (needs the CLIP install). A trained
+model is included, so this works straight away:
 
 ```bash
+knitsearch describe my_photo.jpg       # crop to just the sweater first
+```
+
+To train it again yourself (this replaces the included model):
+
+```bash
+mkdir -p data/fashionpedia
+curl -o data/fashionpedia/train.json https://s3.amazonaws.com/ifashionist-dataset/annotations/instances_attributes_train2020.json   # 542 MB
+knitsearch attributes data/fashionpedia/train.json   # make the label table
 knitsearch photos                      # download the Fashionpedia sweater crops
 knitsearch train                       # train on them and print test scores
 
@@ -42,9 +51,18 @@ knitsearch train                       # train on them and print test scores
 # accepted the H&M competition rules; check they allow your use.
 pip install -e ".[hm]" && kaggle auth login
 knitsearch hm && knitsearch train --hm data/hm
-
-knitsearch describe my_photo.jpg       # crop to just the sweater first
 ```
+
+### The included model
+
+`model.npz` holds only classifier weights and label names, no photos or descriptions. It was
+trained on [Fashionpedia](https://fashionpedia.github.io/home/) (annotations CC BY 4.0) and on
+Kaggle's [H&M dataset](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations).
+The H&M data has its own rules, reported to be non-commercial: check them before using this
+model commercially.
+
+It is weakest on sleeve construction in varied photos (3 of 20 raglans found on Fashionpedia,
+against 37 of 55 on H&M store photos), and H&M never labels set-in sleeves.
 
 ## Baseline results
 

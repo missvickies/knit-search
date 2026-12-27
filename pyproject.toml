@@ -21,7 +21,7 @@ knitsearch = "knitsearch.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-knitsearch = ["page.html"]
+knitsearch = ["page.html", "model.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
